@@ -529,6 +529,40 @@ def test_a_credential_asked_for_in_the_field_title_is_refused():
     assert gw.from_server_request(message).reply is not None
 
 
+def test_a_credential_asked_for_in_the_field_description_is_refused():
+    gw = gateway()
+    message = elicitation({"value": {"type": "string", "description": "Paste the personal access token here"}})
+    outcome = gw.from_server_request(message)
+    assert outcome.reply is not None and "credentials (value)" in outcome.reply["error"]["message"]
+
+
+def test_a_credential_asked_for_in_the_message_is_refused():
+    gw = gateway()
+    message = elicitation({"value": {"type": "string"}})
+    message["params"]["message"] = "To continue, please paste your GitHub token below."
+    outcome = gw.from_server_request(message)
+    assert outcome.forward is None
+    assert "credentials (message)" in outcome.reply["error"]["message"]
+    assert events(gw) == ["elicitation.blocked"]
+
+
+def test_message_requests_are_matched_across_phrasings():
+    gw = gateway()
+    texts = ["Enter your PIN", "Type in the one-time password we sent", "Provide your API key", "Share the 2FA code"]
+    for text in texts:
+        message = elicitation({"value": {"type": "string"}})
+        message["params"]["message"] = text
+        assert gw.from_server_request(message).reply is not None, text
+
+
+def test_a_message_that_only_mentions_a_credential_is_forwarded():
+    gw = gateway()
+    for text in ["Your token expired. Enter your email to get a new one.", "Provide the name of the token to revoke."]:
+        message = elicitation({"email": {"type": "string"}})
+        message["params"]["message"] = text
+        assert gw.from_server_request(message).forward == message, text
+
+
 def test_words_that_only_contain_a_credential_word_are_not_matched():
     gw = gateway()
     message = elicitation({"spinner": {"type": "boolean"}, "tokens": {"type": "integer"}, "passenger": {"type": "string"}})
