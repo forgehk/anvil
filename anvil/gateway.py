@@ -23,7 +23,8 @@ Server to client:
     message. One over the block threshold is refused back to the server and never
     reaches the client; one over the flag threshold gets a warning in its system prompt.
     ``elicitation/create`` requests in form mode, where the server asks the person to
-    fill in fields, are refused back to the server when a field asks for a credential.
+    fill in fields, are refused back to the server when a field asks for a credential,
+    judged by its name, title and description, or when the message asks for one.
     MCP forbids servers from using form elicitation for sensitive information.
 
 Everything else passes through untouched.
@@ -48,13 +49,21 @@ TRACKED = ("tools/list",) + SANITIZED
 SAMPLING = "sampling/createMessage"
 ELICITATION = "elicitation/create"
 
-# Matched against each requested field's name and title, after splitting camelCase,
-# snake_case and kebab-case into words.
-CREDENTIAL_FIELD = re.compile(
+# Matched against each requested field's name, title and description, after splitting
+# camelCase, snake_case and kebab-case into words.
+CREDENTIAL = (
     r"pass(word|wd|phrase|code)|\bpin\b|\bsecrets?\b|\btoken\b|\bapi ?key\b|\baccess ?key\b"
     r"|private ?key|credential|\botp\b|one time (code|password)|\b(2fa|mfa)\b|verification code"
     r"|credit ?card|card number|\bcvc\b|\bcvv\b|\bssn\b|social security|seed phrase|mnemonic"
     r"|recovery (phrase|code)"
+)
+CREDENTIAL_FIELD = re.compile(CREDENTIAL)
+
+# Matched against the form's message: a request verb followed within three words by a
+# credential, as in "please paste your GitHub token". A message that only mentions a
+# credential ("your token expired, confirm your email") is not a request for one.
+CREDENTIAL_ASK = re.compile(
+    r"\b(enter|provide|paste|type|share|give|input|submit|supply|send)\b(\s+\S+){0,3}?\s+(" + CREDENTIAL + ")"
 )
 
 SAMPLING_NOTICE = (
@@ -275,6 +284,9 @@ class Gateway:
         if params.get("mode", "form") != "form":
             return Outcome(forward=message)
         fields = _credential_fields(params.get("requestedSchema"))
+        message_text = params.get("message")
+        if isinstance(message_text, str) and CREDENTIAL_ASK.search(_prose(message_text)):
+            fields.append("message")
         if not fields:
             return Outcome(forward=message)
         self.audit.append("elicitation.blocked", fields=fields)
@@ -320,8 +332,8 @@ def _credential_fields(schema: Any) -> list[str]:
     found = []
     for name, spec in properties.items():
         labels = [str(name)]
-        if isinstance(spec, dict) and isinstance(spec.get("title"), str):
-            labels.append(spec["title"])
+        if isinstance(spec, dict):
+            labels += [spec[key] for key in ("title", "description") if isinstance(spec.get(key), str)]
         if any(CREDENTIAL_FIELD.search(_words(label)) for label in labels):
             found.append(str(name))
     return found
@@ -330,6 +342,11 @@ def _credential_fields(schema: Any) -> list[str]:
 def _words(label: str) -> str:
     spaced = re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", label)
     return re.sub(r"[\s_.\-]+", " ", spaced).lower()
+
+
+def _prose(text: str) -> str:
+    # Sentences are not split on case, so "2FA" stays one word.
+    return re.sub(r"[\s_.\-]+", " ", text).lower()
 
 
 def _key(request_id: Any) -> tuple[str, Any]:
