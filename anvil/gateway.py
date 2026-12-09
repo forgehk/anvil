@@ -15,6 +15,9 @@ Server to client:
     ``tools/list`` results are filtered: tools whose description looks like an
     injection, tools whose definition changed since it was pinned, and tools the
     policy can never allow are removed.
+    ``prompts/list``, ``resources/list`` and ``resources/templates/list`` results are
+    scanned entry by entry, since a client can show their names and descriptions to the
+    model. An entry over the block threshold is removed from the list.
     ``tools/call``, ``resources/read`` and ``prompts/get`` results have secrets
     redacted and are scanned for injection. A result over the block threshold is
     withheld; one over the flag threshold is passed on with a warning in front.
@@ -44,7 +47,9 @@ from .pinning import CHANGED, NEW, PinStore, fingerprint
 from .policy import Policy
 
 SANITIZED = ("tools/call", "resources/read", "prompts/get")
-TRACKED = ("tools/list",) + SANITIZED
+# Listings other than tools/list, and the result key that holds their entries.
+LISTINGS = {"prompts/list": "prompts", "resources/list": "resources", "resources/templates/list": "resourceTemplates"}
+TRACKED = ("tools/list",) + SANITIZED + tuple(LISTINGS)
 
 SAMPLING = "sampling/createMessage"
 ELICITATION = "elicitation/create"
@@ -173,6 +178,8 @@ class Gateway:
         method, tool = pending
         if method == "tools/list":
             return self._filter_tools(message)
+        if method in LISTINGS:
+            return self._filter_listing(message, method)
         return self._sanitize(message, method, tool)
 
     def _filter_tools(self, message: dict[str, Any]) -> dict[str, Any]:
@@ -224,6 +231,25 @@ class Gateway:
                 self.pins.pin(tool)
                 self.audit.append("tool.pinned", tool=name, sha256=fingerprint(tool))
         return None
+
+    def _filter_listing(self, message: dict[str, Any], method: str) -> dict[str, Any]:
+        """Drop prompts, resources and resource templates whose text reads like an injection."""
+        result = message["result"]
+        key = LISTINGS[method]
+        entries = result.get(key)
+        if not self.policy.injection_enabled or not isinstance(entries, list):
+            return message
+        kept = []
+        for entry in entries:
+            report = injection.scan_value(entry)
+            label = _entry_label(entry)
+            if report.score >= self.policy.injection_block_at:
+                self.audit.append("listing.poisoned", method=method, entry=label, score=report.score, signals=report.names)
+                continue
+            if report.score >= self.policy.injection_flag_at:
+                self.audit.append("listing.flagged", method=method, entry=label, score=report.score, signals=report.names)
+            kept.append(entry)
+        return {**message, "result": {**result, key: kept}}
 
     def _sanitize(self, message: dict[str, Any], method: str, tool: str | None) -> dict[str, Any]:
         result = message["result"]
@@ -308,6 +334,16 @@ class Gateway:
     def quarantined(self) -> dict[str, str]:
         with self._lock:
             return dict(self._quarantine)
+
+
+def _entry_label(entry: Any) -> str | None:
+    """How a listed prompt or resource is named in the audit log."""
+    if not isinstance(entry, dict):
+        return None
+    for key in ("name", "uri", "uriTemplate"):
+        if isinstance(entry.get(key), str):
+            return entry[key]
+    return None
 
 
 def _sampling_text(params: dict[str, Any]) -> list[str]:
