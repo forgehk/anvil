@@ -81,6 +81,8 @@ The client still thinks it is talking to the server. A fuller policy is in [`exa
 
 **`tools/list` coming back from the server.** Three kinds of tool are removed before the client sees the list: tools whose description scores as an injection, tools whose definition no longer matches its pin, and tools the policy could never allow. The first two are also quarantined, so calling them by name fails too.
 
+**`prompts/list`, `resources/list` and `resources/templates/list` coming back.** A client can show the model these names and descriptions too, so every entry is scanned, prompt argument descriptions included. An entry over the block threshold is removed from the list; one over the flag threshold stays and is logged. Unlike tools, they are not pinned or quarantined: fetching one by name still works, and its content is checked like any other result.
+
 **`tools/call` going to the server.** In order: is the tool quarantined, what does the policy say, has the gateway ever reviewed this tool's definition, and (for `approve` rules) does a person agree. A refused call is never sent. The client gets a normal tool result with `isError` set and the reason, so the model can read why and try something else:
 
 ```json
@@ -192,7 +194,7 @@ One JSON record per line. Each record carries the hash of the one before it:
 {"arguments": {"path": "app/.env"}, "event": "call.denied", "hash": "9b4e…", "prev": "41a7…", "reason": "argument 'path' matches a denied pattern", "rule": "read_*", "seq": 12, "tool": "read_text_file", "ts": 1795149667.21}
 ```
 
-Events: `gateway.started`, `call.allowed`, `call.denied`, `call.approved`, `call.rejected`, `call.malformed`, `tool.pinned`, `tool.changed`, `tool.unpinned`, `tool.poisoned`, `tool.flagged`, `tool.malformed`, `result.redacted`, `result.flagged`, `result.blocked`, `sampling.flagged`, `sampling.blocked`, `elicitation.blocked`.
+Events: `gateway.started`, `call.allowed`, `call.denied`, `call.approved`, `call.rejected`, `call.malformed`, `tool.pinned`, `tool.changed`, `tool.unpinned`, `tool.poisoned`, `tool.flagged`, `tool.malformed`, `listing.poisoned`, `listing.flagged`, `result.redacted`, `result.flagged`, `result.blocked`, `sampling.flagged`, `sampling.blocked`, `elicitation.blocked`.
 
 ```console
 $ anvil audit verify anvil-audit.jsonl
@@ -221,7 +223,7 @@ pip install -e ".[dev]"
 pytest -q
 ```
 
-228 tests. The end-to-end tests start the real proxy in front of a deliberately hostile server (`tests/fake_server.py`) that poisons a tool description, leaks a credential and returns an injected page, then check what reaches the client and what lands in the audit log. CI runs the suite on Python 3.11, 3.12 and 3.13 on Linux, and on 3.13 on Windows.
+235 tests. The end-to-end tests start the real proxy in front of a deliberately hostile server (`tests/fake_server.py`) that poisons a tool description, leaks a credential and returns an injected page, then check what reaches the client and what lands in the audit log. CI runs the suite on Python 3.11, 3.12 and 3.13 on Linux, and on 3.13 on Windows.
 
 ## Layout
 
