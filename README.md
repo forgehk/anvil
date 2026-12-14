@@ -137,7 +137,7 @@ Argument constraints narrow a grant. A call that matches an `allow` rule but bre
 
 ## Redaction
 
-Shape detectors cover AWS access key ids, GitHub tokens, Stripe keys, Slack tokens, Google API keys, `sk-` style API keys, JWTs, PEM private keys, bearer tokens and credentials inside URLs. A second detector catches `password=...` style pairs when the value has enough entropy to be real, and leaves placeholders such as `changeme` and `${TOKEN}` alone.
+Shape detectors cover AWS access key ids, GitHub and GitLab tokens, Stripe keys, Slack tokens, Google API keys, npm, PyPI and Hugging Face tokens, `sk-` style API keys, JWTs, PEM private keys, bearer tokens and credentials inside URLs. A second detector catches `password=...` style pairs when the value has enough entropy to be real, and leaves placeholders such as `changeme` and `${TOKEN}` alone.
 
 ## Injection scanning
 
@@ -223,7 +223,7 @@ pip install -e ".[dev]"
 pytest -q
 ```
 
-235 tests. The end-to-end tests start the real proxy in front of a deliberately hostile server (`tests/fake_server.py`) that poisons a tool description, leaks a credential and returns an injected page, then check what reaches the client and what lands in the audit log. CI runs the suite on Python 3.11, 3.12 and 3.13 on Linux, and on 3.13 on Windows.
+244 tests. The end-to-end tests start the real proxy in front of a deliberately hostile server (`tests/fake_server.py`) that poisons a tool description, leaks a credential and returns an injected page, then check what reaches the client and what lands in the audit log. CI runs the suite on Python 3.11, 3.12 and 3.13 on Linux, and on 3.13 on Windows.
 
 ## Layout
 
