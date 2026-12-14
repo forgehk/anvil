@@ -13,6 +13,10 @@ from tests import samples
         ("stripe-key", samples.STRIPE_KEY),
         ("slack-token", samples.SLACK_TOKEN),
         ("google-api-key", samples.GOOGLE_KEY),
+        ("gitlab-token", samples.GITLAB_TOKEN),
+        ("npm-token", samples.NPM_TOKEN),
+        ("huggingface-token", samples.HF_TOKEN),
+        ("pypi-token", samples.PYPI_TOKEN),
         ("api-key", samples.API_KEY),
         ("jwt", samples.JWT),
         ("private-key", samples.PRIVATE_KEY),
@@ -73,6 +77,26 @@ def test_several_secrets_in_one_text():
     assert cleaned == "key [REDACTED:aws-access-key-id] and token [REDACTED:github-token] end"
     assert [f.kind for f in findings] == ["aws-access-key-id", "github-token"]
     assert findings[0].start < findings[1].start
+
+
+def test_registry_token_in_a_config_line_keeps_its_own_kind():
+    # An .npmrc line: the shape detector should name the token, not the assignment detector.
+    cleaned, findings = redact.redact(f"//registry.npmjs.org/:_authToken={samples.NPM_TOKEN}")
+    assert cleaned == "//registry.npmjs.org/:_authToken=[REDACTED:npm-token]"
+    assert [f.kind for f in findings] == ["npm-token"]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "glpat- is the GitLab token prefix",
+        "npm_config_cache=/tmp/npm",
+        "from hf_transfer import download",
+        "pypi-simple index at https://pypi.org/simple/",
+    ],
+)
+def test_bare_prefixes_are_not_tokens(text):
+    assert redact.redact(text) == (text, [])
 
 
 def test_overlapping_matches_produce_one_finding():
