@@ -5,13 +5,18 @@ its own hash, so editing, deleting or reordering any earlier line breaks every h
 that follows. ``verify`` walks the file and reports the first line that does not fit.
 
 The chain shows tampering by someone who can edit the file but cannot also recompute
-and rewrite every later hash. For stronger guarantees, ship the log off the machine.
+and rewrite every later hash. On its own it cannot show records cut from the end, or a
+chain rebuilt from scratch. ``head`` gives an anchor, the last record's seq and hash,
+to keep somewhere the writer cannot reach; ``verify`` with that anchor then fails when
+the record it names is gone or different. For stronger guarantees, ship the log off
+the machine.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+import re
 import threading
 import time
 from dataclasses import dataclass
@@ -19,6 +24,8 @@ from pathlib import Path
 from typing import Any, Callable
 
 GENESIS = "0" * 64
+
+_ANCHOR = re.compile(r"(\d+):([0-9a-f]{64})")
 
 
 def _digest(previous: str, body: dict[str, Any]) -> str:
@@ -77,10 +84,49 @@ class Verification:
     records: int
     line: int | None = None
     problem: str = ""
+    head: Anchor | None = None
 
 
-def verify(path: str | Path) -> Verification:
-    """Check every record in the log against the chain."""
+@dataclass(frozen=True)
+class Anchor:
+    """A record's position and hash, written as ``seq:hash``."""
+
+    seq: int
+    hash: str
+
+    def __str__(self) -> str:
+        return f"{self.seq}:{self.hash}"
+
+    @classmethod
+    def parse(cls, text: str) -> "Anchor":
+        match = _ANCHOR.fullmatch(text.strip())
+        if not match:
+            raise ValueError(f"anchor {text!r} is not of the form SEQ:HASH with a 64 character hex hash")
+        anchor = cls(int(match.group(1)), match.group(2))
+        if anchor.seq == 0 and anchor.hash != GENESIS:
+            raise ValueError("anchor 0 can only name the empty chain, whose hash is all zeros")
+        return anchor
+
+
+def head(path: str | Path) -> Anchor:
+    """Return the anchor of the last record, after checking the whole chain.
+
+    An empty log gives ``0:000...0``. A broken log raises ``ValueError``: an anchor
+    taken from a chain that does not verify would vouch for tampered records.
+    """
+    result = verify(path)
+    if not result.ok:
+        raise ValueError(f"{path} does not verify (line {result.line}: {result.problem}), so it has no trustworthy head")
+    return result.head
+
+
+def verify(path: str | Path, anchor: Anchor | None = None) -> Verification:
+    """Check every record in the log against the chain.
+
+    With ``anchor``, the log must also still hold the record it names, unchanged.
+    That catches records removed from the end and a chain rebuilt from scratch, which
+    the hashes alone cannot.
+    """
     previous = GENESIS
     expected_seq = 0
     count = 0
@@ -102,6 +148,11 @@ def verify(path: str | Path) -> Verification:
             body = {key: value for key, value in record.items() if key != "hash"}
             if _digest(previous, body) != record["hash"]:
                 return Verification(False, count, number, "record was modified after it was written")
+            if anchor is not None and expected_seq == anchor.seq and record["hash"] != anchor.hash:
+                return Verification(False, count, number, f"record {anchor.seq} does not match the anchor; the chain was rebuilt")
             previous = record["hash"]
             count += 1
-    return Verification(True, count)
+    if anchor is not None and count < anchor.seq:
+        problem = f"log ends at record {count} but the anchor names record {anchor.seq}; records were removed from the end"
+        return Verification(False, count, None, problem)
+    return Verification(True, count, head=Anchor(count, previous))
