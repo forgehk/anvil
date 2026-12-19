@@ -3,7 +3,8 @@
     anvil run -p policy.toml -- <server command...>     proxy a server behind the policy
     anvil check policy.toml [--tool NAME --args JSON]   validate a policy, or dry-run one call
     anvil scan [FILE]                                   score text for injection and secrets
-    anvil audit verify LOG                              check an audit log's hash chain
+    anvil audit verify LOG [--head SEQ:HASH]            check an audit log's hash chain
+    anvil audit head LOG                                print the anchor of the last record
     anvil pins list|forget                              inspect or edit the lock file
 """
 
@@ -72,7 +73,15 @@ def _parser() -> argparse.ArgumentParser:
     audit_commands = audit_parser.add_subparsers(metavar="action")
     verify = audit_commands.add_parser("verify", help="check a log's hash chain")
     verify.add_argument("log")
+    verify.add_argument(
+        "--head",
+        metavar="SEQ:HASH",
+        help="an anchor from 'anvil audit head'; fail if that record was removed or replaced",
+    )
     verify.set_defaults(handler=_audit_verify)
+    head = audit_commands.add_parser("head", help="print the last record's seq and hash, to keep elsewhere")
+    head.add_argument("log")
+    head.set_defaults(handler=_audit_head)
 
     pins = commands.add_parser("pins", help="inspect or edit pinned tools")
     pins.add_argument("--lock", default="anvil.lock", help="lock file (default: %(default)s)")
@@ -138,12 +147,20 @@ def _scan(args: argparse.Namespace) -> int:
 
 
 def _audit_verify(args: argparse.Namespace) -> int:
-    result = audit.verify(args.log)
+    anchor = audit.Anchor.parse(args.head) if args.head else None
+    result = audit.verify(args.log, anchor)
     if result.ok:
-        print(f"{args.log}: ok, {result.records} record(s), chain intact")
+        suffix = f", record {anchor.seq} matches the anchor" if anchor else ""
+        print(f"{args.log}: ok, {result.records} record(s), chain intact{suffix}")
         return EXIT_OK
-    print(f"{args.log}: BROKEN at line {result.line}: {result.problem} ({result.records} record(s) verified before it)")
+    where = f" at line {result.line}" if result.line is not None else ""
+    print(f"{args.log}: BROKEN{where}: {result.problem} ({result.records} record(s) verified before it)")
     return EXIT_FAILED
+
+
+def _audit_head(args: argparse.Namespace) -> int:
+    print(audit.head(args.log))
+    return EXIT_OK
 
 
 def _pins_list(args: argparse.Namespace) -> int:
