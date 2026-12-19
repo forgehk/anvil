@@ -204,6 +204,21 @@ $ anvil audit verify anvil-audit.jsonl      # after someone edits line 37
 anvil-audit.jsonl: BROKEN at line 37: record was modified after it was written (36 record(s) verified before it)
 ```
 
+The hashes alone cannot show records cut from the end of the file, or a chain rebuilt from scratch. For that, take an anchor with `anvil audit head` and keep it somewhere the gateway's user cannot write, such as a CI log, a ticket or another machine. `--head` then checks that the record it names is still there, unchanged:
+
+```console
+$ anvil audit head anvil-audit.jsonl
+148:5c2e…
+
+$ anvil audit verify anvil-audit.jsonl --head 148:5c2e…
+anvil-audit.jsonl: ok, 163 record(s), chain intact, record 148 matches the anchor
+
+$ anvil audit verify anvil-audit.jsonl --head 148:5c2e…      # after the last 20 lines are deleted
+anvil-audit.jsonl: BROKEN: log ends at record 143 but the anchor names record 148; records were removed from the end (143 record(s) verified before it)
+```
+
+`head` refuses a log that does not verify, so an anchor never vouches for a tampered chain.
+
 ## Limits
 
 Read these before you rely on it.
@@ -212,7 +227,7 @@ Read these before you rely on it.
 - **The scanner is heuristic.** It catches the common shapes of an injection in English. Someone who reads the rules above can write around them, and ordinary text can trip a rule. That is why it is one layer of six and not the whole product.
 - **Redaction matches known shapes.** A secret with no recognizable format and no telling key name gets through.
 - **Approval needs a terminal.** A client that launches servers with no controlling terminal, as desktop apps do, cannot be asked. Approve rules deny in that case. `--approve deny` makes that explicit.
-- **The audit chain detects edits, it does not prevent them.** Someone who can rewrite the whole file can rebuild the chain. Ship the log elsewhere if that matters.
+- **The audit chain detects edits, it does not prevent them.** Someone who can rewrite the whole file can rebuild the chain, and cutting records off the end leaves a chain that still verifies. An anchor from `anvil audit head` catches both, but only for records up to the one it names, and only if it is kept where that person cannot change it. Ship the log elsewhere if that matters.
 - **Elicitation checks match words.** The field labels and the message are matched against a list of credential words, and the message only when a verb such as "enter" or "paste" comes just before one. A form that asks for a secret in other words, such as "the string from your authenticator app", gets through.
 - **JSON-RPC batches are split** and handled one message at a time. MCP dropped batching in its 2025-06-18 revision.
 
@@ -223,7 +238,7 @@ pip install -e ".[dev]"
 pytest -q
 ```
 
-244 tests. The end-to-end tests start the real proxy in front of a deliberately hostile server (`tests/fake_server.py`) that poisons a tool description, leaks a credential and returns an injected page, then check what reaches the client and what lands in the audit log. CI runs the suite on Python 3.11, 3.12 and 3.13 on Linux, and on 3.13 on Windows.
+258 tests. The end-to-end tests start the real proxy in front of a deliberately hostile server (`tests/fake_server.py`) that poisons a tool description, leaks a credential and returns an injected page, then check what reaches the client and what lands in the audit log. CI runs the suite on Python 3.11, 3.12 and 3.13 on Linux, and on 3.13 on Windows.
 
 ## Layout
 
